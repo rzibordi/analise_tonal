@@ -1,0 +1,496 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Analisador Tonal para Consultoria de Imagem</title>
+
+<style>
+*{
+    box-sizing:border-box;
+    margin:0;
+    padding:0;
+}
+
+body{
+    font-family:Arial, Helvetica, sans-serif;
+    background:#f4f4f4;
+    color:#222;
+    padding:15px;
+    text-align:center;
+}
+
+h2{
+    margin:10px 0;
+    font-size:1.4rem;
+}
+
+p{
+    line-height:1.5;
+}
+
+video{
+    width:100%;
+    max-width:420px;
+    border:2px solid #333;
+    border-radius:18px;
+    margin-top:15px;
+    background:black;
+    cursor:pointer;
+}
+
+#color-box{
+    width:110px;
+    height:110px;
+    margin:20px auto;
+    border-radius:20px;
+    border:2px solid #222;
+    box-shadow:0 4px 12px rgba(0,0,0,0.2);
+}
+
+.resultado{
+    width:100%;
+    max-width:420px;
+    margin:0 auto;
+    background:white;
+    padding:20px;
+    border-radius:20px;
+    box-shadow:0 5px 15px rgba(0,0,0,0.12);
+    text-align:left;
+}
+
+.resultado h3{
+    text-align:center;
+    margin-bottom:10px;
+}
+
+.barra{
+    width:100%;
+    height:18px;
+    background:#ddd;
+    border-radius:999px;
+    overflow:hidden;
+    margin-top:6px;
+    margin-bottom:15px;
+}
+
+.preenchimento{
+    height:100%;
+    width:0%;
+    border-radius:999px;
+    transition:0.4s;
+}
+
+#profundidade-barra{ background:#222; }
+#temperatura-barra{ background:#3459d4; }
+#intensidade-barra{ background:#9c27b0; }
+
+#resultado-final,
+#classificacao-sazonal{
+    text-align:center;
+    margin-top:20px;
+}
+
+#analise-final,
+#descricao-sazonal{
+    margin-top:12px;
+    text-align:center;
+}
+
+.aprovado{
+    color:#0a7a2f;
+    font-weight:bold;
+}
+
+.reprovado{
+    color:#b00020;
+    font-weight:bold;
+}
+
+.marcador-centro{
+    position:absolute;
+    width:40px;
+    height:40px;
+    border:3px solid white;
+    border-radius:50%;
+    top:50%;
+    left:50%;
+    transform:translate(-50%,-50%);
+    pointer-events:none;
+    box-shadow:0 0 10px rgba(0,0,0,0.8);
+}
+
+.camera-container{
+    position:relative;
+    display:inline-block;
+    width:100%;
+    max-width:420px;
+}
+
+@media(max-width:480px){
+    body{ padding:12px; }
+    h2{ font-size:1.2rem; }
+    .resultado{ padding:16px; }
+    #color-box{
+        width:95px;
+        height:95px;
+    }
+}
+</style>
+</head>
+
+<body>
+
+<h2>Analisador Tonal para Consultoria de Imagem</h2>
+
+<p>
+Clique sobre a imagem da câmera para capturar a cor central e avaliar sua compatibilidade
+com a cartela <strong>Profunda • Fria • Viva</strong>.
+</p>
+
+<div class="camera-container">
+    <video id="video" autoplay playsinline></video>
+    <div class="marcador-centro"></div>
+</div>
+
+<canvas id="canvas" style="display:none;"></canvas>
+
+<div id="color-box"></div>
+
+<div class="resultado">
+
+    <h3 id="rgb-value">RGB: (---, ---, ---)</h3>
+    <h3 id="hex-value">HEX: #------</h3>
+
+    <p><strong>Profundidade</strong> <span id="profundidade-texto">---</span></p>
+    <div class="barra"><div id="profundidade-barra" class="preenchimento"></div></div>
+
+    <p><strong>Temperatura Fria</strong> <span id="temperatura-texto">---</span></p>
+    <div class="barra"><div id="temperatura-barra" class="preenchimento"></div></div>
+
+    <p><strong>Vivacidade / Intensidade</strong> <span id="intensidade-texto">---</span></p>
+    <div class="barra"><div id="intensidade-barra" class="preenchimento"></div></div>
+
+    <h2 id="resultado-final">Resultado: ---</h2>
+    <p id="analise-final"></p>
+
+    <h2 id="classificacao-sazonal">Classificação sazonal: ---</h2>
+    <p id="descricao-sazonal"></p>
+
+</div>
+
+<script>
+const video = document.getElementById('video');
+const canvas = document.getElementById('canvas');
+const ctx = canvas.getContext('2d');
+
+const colorBox = document.getElementById('color-box');
+const rgbValue = document.getElementById('rgb-value');
+const hexValue = document.getElementById('hex-value');
+
+const profundidadeTexto = document.getElementById('profundidade-texto');
+const temperaturaTexto = document.getElementById('temperatura-texto');
+const intensidadeTexto = document.getElementById('intensidade-texto');
+
+const profundidadeBarra = document.getElementById('profundidade-barra');
+const temperaturaBarra = document.getElementById('temperatura-barra');
+const intensidadeBarra = document.getElementById('intensidade-barra');
+
+const resultadoFinal = document.getElementById('resultado-final');
+const analiseFinal = document.getElementById('analise-final');
+
+const classificacaoSazonal = document.getElementById('classificacao-sazonal');
+const descricaoSazonal = document.getElementById('descricao-sazonal');
+
+navigator.mediaDevices.getUserMedia({
+    video:{ facingMode:"environment" }
+})
+.then(stream=>{
+    video.srcObject = stream;
+})
+.catch(err=>{
+    alert("Erro ao acessar a câmera.");
+    console.error(err);
+});
+
+video.addEventListener('click',()=>{
+
+    canvas.width = video.videoWidth;
+    canvas.height = video.videoHeight;
+
+    ctx.drawImage(video,0,0);
+
+    const centroX = Math.floor(canvas.width/2);
+    const centroY = Math.floor(canvas.height/2);
+
+    const tamanhoAmostra = 30;
+    const inicioX = centroX - tamanhoAmostra/2;
+    const inicioY = centroY - tamanhoAmostra/2;
+
+    const dados = ctx.getImageData(
+        inicioX,
+        inicioY,
+        tamanhoAmostra,
+        tamanhoAmostra
+    ).data;
+
+    let somaR = 0;
+    let somaG = 0;
+    let somaB = 0;
+    let pixels = 0;
+
+    for(let i=0;i<dados.length;i+=4){
+        somaR += dados[i];
+        somaG += dados[i+1];
+        somaB += dados[i+2];
+        pixels++;
+    }
+
+    const r = Math.round(somaR/pixels);
+    const g = Math.round(somaG/pixels);
+    const b = Math.round(somaB/pixels);
+
+    analisarCor(r,g,b);
+});
+
+function analisarCor(r,g,b){
+
+    const hex = rgbParaHex(r,g,b);
+    const hsl = rgbParaHsl(r,g,b);
+
+    const profundidade = calcularProfundidade(hsl.l);
+    const temperatura = calcularTemperaturaFria(r,g,b,hsl.h);
+    const intensidade = hsl.s;
+
+    const sazonal = classificarSazonalidade(
+        profundidade,
+        temperatura,
+        intensidade,
+        hsl.l
+    );
+
+    atualizarInterface(
+        r,
+        g,
+        b,
+        hex,
+        profundidade,
+        temperatura,
+        intensidade,
+        sazonal
+    );
+}
+
+function calcularProfundidade(l){
+    return Math.max(0,Math.min(100,100-l));
+}
+
+function calcularTemperaturaFria(r,g,b,h){
+
+    let score = 0;
+
+    if(b > r) score += 35;
+    if(b >= g) score += 20;
+
+    if(h >= 180 && h <= 340){
+        score += 45;
+    }
+
+    return Math.min(score,100);
+}
+
+function classificarSazonalidade(profundidade, temperaturaFria, intensidade, luminosidade){
+
+    const fria = temperaturaFria >= 60;
+    const quente = temperaturaFria < 45;
+    const profunda = profundidade >= 65;
+    const clara = luminosidade >= 65;
+    const viva = intensidade >= 65;
+    const suave = intensidade < 45;
+
+    if(fria && profunda && viva){
+        return {
+            nome:"Inverno Profundo / Inverno Brilhante",
+            descricao:"Cor fria, escura e intensa. Muito próxima da sua cartela Profunda, Fria e Viva."
+        };
+    }
+
+    if(fria && profunda && !viva){
+        return {
+            nome:"Inverno Profundo",
+            descricao:"Cor fria e escura, mas com intensidade moderada. Boa para cartelas profundas e frias."
+        };
+    }
+
+    if(fria && viva && !profunda){
+        return {
+            nome:"Inverno Brilhante",
+            descricao:"Cor fria e viva, porém menos profunda. Pode funcionar bem se combinada com tons mais escuros."
+        };
+    }
+
+    if(fria && !profunda && !viva){
+        return {
+            nome:"Verão Frio",
+            descricao:"Cor fria, porém mais clara ou suave. Pode ficar delicada demais para uma cartela muito profunda."
+        };
+    }
+
+    if(fria && suave){
+        return {
+            nome:"Verão Suave",
+            descricao:"Cor fria e suavizada, com menor contraste. Tende a ser menos indicada para uma cartela viva/intensa."
+        };
+    }
+
+    if(quente && profunda){
+        return {
+            nome:"Outono Profundo",
+            descricao:"Cor escura e quente. Tem profundidade, mas pode não harmonizar tão bem com uma cartela fria."
+        };
+    }
+
+    if(quente && suave){
+        return {
+            nome:"Outono Suave",
+            descricao:"Cor quente e suavizada. Geralmente se distancia da cartela Profunda, Fria e Viva."
+        };
+    }
+
+    if(quente && clara && viva){
+        return {
+            nome:"Primavera Brilhante",
+            descricao:"Cor quente, clara e intensa. Tem vivacidade, mas falta frieza e profundidade."
+        };
+    }
+
+    if(quente && clara){
+        return {
+            nome:"Primavera Clara",
+            descricao:"Cor quente e clara. Provavelmente leve demais para uma cartela profunda."
+        };
+    }
+
+    if(quente){
+        return {
+            nome:"Primavera Quente / Outono Quente",
+            descricao:"Cor predominantemente quente. Pode não favorecer uma cartela fria."
+        };
+    }
+
+    return {
+        nome:"Neutra ou Indefinida",
+        descricao:"A cor não apresenta dominância tonal clara. Avalie com iluminação natural e fundo neutro."
+    };
+}
+
+function atualizarInterface(
+    r,
+    g,
+    b,
+    hex,
+    profundidade,
+    temperatura,
+    intensidade,
+    sazonal
+){
+
+    colorBox.style.backgroundColor = `rgb(${r},${g},${b})`;
+
+    rgbValue.textContent = `RGB: (${r}, ${g}, ${b})`;
+    hexValue.textContent = `HEX: ${hex}`;
+
+    profundidadeTexto.textContent = `${Math.round(profundidade)}%`;
+    temperaturaTexto.textContent = `${Math.round(temperatura)}%`;
+    intensidadeTexto.textContent = `${Math.round(intensidade)}%`;
+
+    profundidadeBarra.style.width = profundidade + "%";
+    temperaturaBarra.style.width = temperatura + "%";
+    intensidadeBarra.style.width = intensidade + "%";
+
+    const scoreFinal = Math.round(
+        (profundidade + temperatura + intensidade)/3
+    );
+
+    if(scoreFinal >= 75){
+
+        resultadoFinal.className = "aprovado";
+        resultadoFinal.textContent = `Excelente Compatibilidade (${scoreFinal}%)`;
+        analiseFinal.textContent = "Cor altamente alinhada à cartela Profunda, Fria e Viva.";
+
+    }else if(scoreFinal >= 55){
+
+        resultadoFinal.className = "";
+        resultadoFinal.textContent = `Compatibilidade Moderada (${scoreFinal}%)`;
+        analiseFinal.textContent = "Cor parcialmente compatível. Pode funcionar em detalhes ou combinações.";
+
+    }else{
+
+        resultadoFinal.className = "reprovado";
+        resultadoFinal.textContent = `Baixa Compatibilidade (${scoreFinal}%)`;
+        analiseFinal.textContent = "Cor distante das características da cartela Profunda, Fria e Viva.";
+    }
+
+    classificacaoSazonal.textContent = `Classificação sazonal: ${sazonal.nome}`;
+    descricaoSazonal.textContent = sazonal.descricao;
+}
+
+function rgbParaHex(r,g,b){
+
+    return "#" + [r,g,b]
+        .map(x=>{
+            const h = x.toString(16);
+            return h.length===1 ? "0"+h : h;
+        })
+        .join("")
+        .toUpperCase();
+}
+
+function rgbParaHsl(r,g,b){
+
+    r /= 255;
+    g /= 255;
+    b /= 255;
+
+    const max = Math.max(r,g,b);
+    const min = Math.min(r,g,b);
+
+    let h,s;
+    const l = (max+min)/2;
+
+    if(max===min){
+        h=0;
+        s=0;
+    }else{
+
+        const d=max-min;
+
+        s=l>0.5
+            ? d/(2-max-min)
+            : d/(max+min);
+
+        switch(max){
+            case r:
+                h=(g-b)/d+(g<b?6:0);
+                break;
+            case g:
+                h=(b-r)/d+2;
+                break;
+            case b:
+                h=(r-g)/d+4;
+                break;
+        }
+
+        h*=60;
+    }
+
+    return{
+        h:Math.round(h),
+        s:Math.round(s*100),
+        l:Math.round(l*100)
+    };
+}
+</script>
+
+</body>
+</html>
